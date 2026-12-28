@@ -23,6 +23,7 @@ import CoreServices
 import ImageIO
 import UniformTypeIdentifiers
 import NagramSettings // MARK: NAGRAM
+import MonolithTelemetry // MARK: MONOLITH
 
 // MARK: NAGRAM
 private let canFilterEmptyControlNotifications = (Bundle.main.object(forInfoDictionaryKey: "NagramNotificationFilteringEnabled") as? Bool) == true
@@ -934,6 +935,9 @@ private final class NotificationServiceHandler {
         let appGroupName = "group.\(baseAppBundleId)"
         try! PasscodeEnvironment.shared.configure(PasscodeConfiguration(appGroupIdentifier: appGroupName, processRole: .appExtension))
         let maybeAppGroupUrl = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupName)
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.configure(processName: "NSE")
+        MonolithTelemetry.shared.log(tag: "NSE", "init episode=\(episode) bundle=\(appBundleIdentifier) apiId=\(apiId) appGroupOk=\(maybeAppGroupUrl != nil)")
 
         guard let appGroupUrl = maybeAppGroupUrl else {
             return nil
@@ -2816,6 +2820,10 @@ final class NotificationService: UNNotificationServiceExtension {
 
     override func didReceive(_ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void) {
         let episode = String(UInt32.random(in: 0 ..< UInt32.max), radix: 16)
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.configure(processName: "NSE")
+        let sortedKeys = request.content.userInfo.keys.map { String(describing: $0) }.sorted().joined(separator: ",")
+        MonolithTelemetry.shared.log(tag: "NSE", "didReceive episode=\(episode) userInfoKeys=\(sortedKeys)")
         self.episode = episode
         self.initialContent = request.content
         self.contentHandler = contentHandler

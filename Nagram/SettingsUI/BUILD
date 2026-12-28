@@ -26,6 +26,7 @@ swift_library(
         "//submodules/UndoUI:UndoUI",
         "//submodules/TooltipUI",
         "//Nagram/Settings:NagramSettings",
+        "//Monolith/Telemetry:MonolithTelemetry", # MARK: MONOLITH
         "//submodules/TelegramUI/Components/Settings/SettingsModel",
         "//submodules/TelegramUI/Components/PeerInfo/ProfileModel",
         "//Nagram/SensitiveMedia:NagramSensitiveMedia",

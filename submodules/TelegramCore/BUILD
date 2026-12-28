@@ -38,6 +38,8 @@ swift_library(
         "//submodules/MurMurHash32",
         # MARK: NAGRAM
         "//Nagram/Settings:NagramSettings",
+        # MARK: MONOLITH
+        "//Monolith/Telemetry:MonolithTelemetry",
     ],
     visibility = [
         "//visibility:public",

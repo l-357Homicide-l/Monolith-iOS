@@ -144,6 +144,15 @@ def remove_code_signatures(app_dir: Path) -> int:
     return removed
 
 
+def remove_embedded_profiles(app_dir: Path) -> int:
+    removed = 0
+    for prov_file in sorted(app_dir.rglob("*.mobileprovision")):
+        if prov_file.is_file() or prov_file.is_symlink():
+            prov_file.unlink()
+            removed += 1
+    return removed
+
+
 def repack_ipa(payload_root: Path, output_ipa: Path, orig_attrs: dict[str, int]) -> None:
     output_ipa.parent.mkdir(parents=True, exist_ok=True)
     if output_ipa.exists():
@@ -297,6 +306,10 @@ def main() -> int:
 
         removed_sigs = remove_code_signatures(app_dir)
         print(f"[patch] Removed {removed_sigs} _CodeSignature directories")
+        removed_profiles = remove_embedded_profiles(app_dir)
+        print(f"[patch] Removed {removed_profiles} embedded.mobileprovision files")
+        remaining_profiles = sorted(p.relative_to(app_dir).as_posix() for p in app_dir.rglob("*.mobileprovision"))
+        assert len(remaining_profiles) == 0, f"Unexpected embedded profiles left: {remaining_profiles}"
 
         # Audit output
         main_sideload_libs = [
@@ -311,6 +324,7 @@ def main() -> int:
         print(f"CFBundleShortVer   : {app_plist.get('CFBundleShortVersionString', '?')}")
         print(f"CFBundleVersion    : {app_plist.get('CFBundleVersion', '?')}")
         print(f"MinimumOSVersion   : {app_plist.get('MinimumOSVersion', '?')}")
+        print(f"Embedded profiles  : {len(remaining_profiles)}")
         print(f"Main inject dylibs : {main_sideload_libs}")
         print(f"Extensions ({len(ext_summary)}):")
         for name, eid, libs in ext_summary:

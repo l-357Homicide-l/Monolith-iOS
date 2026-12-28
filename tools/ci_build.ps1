@@ -1,7 +1,7 @@
 param(
-    [ValidateSet("ph.telegra.Telegraph", "app.swiftgram.ios", "xyz.nextalone.nagram")]
-    [string]$BundleId = "ph.telegra.Telegraph",
-    [string]$Label = "stage0",
+    [ValidateSet("xyz.nextalone.nagram", "app.swiftgram.ios", "ph.telegra.Telegraph")]
+    [string]$BundleId = "xyz.nextalone.nagram",
+    [string]$Label = "stage1",
     [string]$RunId = "",
     [switch]$NoInject,
     [switch]$Watch,

@@ -2,15 +2,16 @@
 
 > Concise snapshot for resuming work cleanly in a new session.
 
-## 1. Current State (2026-12-28 14:22)
+## 1. Current State (2026-12-28 17:16)
 
 - **Repository:** `https://github.com/l-357Homicide-l/Monolith-iOS` (**Public**, `main`).
 - **Upstream:** `https://github.com/NextAlone/Nagram-iOS.git` (`Telegram 13.5.1`, Xcode `27.2`, Bazel `9.2.0`).
-- **Active Stage:** **Stage 0 — IPA built & locally patched; awaiting on-device Feather signing + APNs verification.**
-- **Stage 0 Build (`52259227048`, `success` in `2h 30m 31s`):**
-  - Bazel disk cache saved (`8.9G`, key `bazel-disk-macOS-ARM64-27B52-d556b2c03d8efc00cf0c5aacf5f5553482bd5d37330d55a28652031092902277-52259227048`).
-  - Unsigned artifact: `Monolith_13.5.1_stage0_b3737_unsigned.ipa` (`139,595,808` bytes, SHA-256 `662eec0cd64df909413383671b103362f8dca9bf54135fe9999b719566b5474d`, `CFBundleIdentifier = ph.telegra.Telegraph`, `CFBundleDisplayName = Nagram`, `13.5.1` build `3737`, 6 `.appex`).
-  - Locally patched output (gitignored `out/`): `Monolith_13.5.1_stage0_b3737_feather.ipa` (`139,623,915` bytes, SHA-256 `7fce21bdfe418943b76fba8feb4492ff0746cd0ae9380f2129dc4526566d3618`, `AUDIT PASS`, `zipfile -t` OK).
+- **Active Stage:** **Stage 1 — Native `Monolith/Telemetry` + `xyz.nextalone.nagram` push diagnostics build (cached `8.9G` Bazel disk cache).**
+- **Stage 0 On-Device Finding (`52259227048`, `ph.telegra.Telegraph`):** launched cleanly with no black screens/crashes and prompted for notification permission, but required removing official Telegram (`ph.telegra.Telegraph` conflict) and received no background APNs pushes. Two causes identified: 7 fake `embedded.mobileprovision` files remained inside the IPA (now stripped by `tools/patch_ipa_sideload.py`) and `ph.telegra.Telegraph` (`api_id=8`) mismatch on sideload signing.
+- **Stage 1 Changes:**
+  - `tools/patch_ipa_sideload.py` strips all `*.mobileprovision` files and asserts `Embedded profiles: 0`.
+  - `Monolith/Telemetry` (`MonolithTelemetry`) logs `[BOOT]` (provisioning/App Group), `[PUSH]` (`didRegister`/`didFailToRegister`/`registerDevice`/`unregisterDevice`), and `[NSE]` (`init`/`didReceive`), with optional RFC 1918 LAN bridge output (disabled by default) configured under `Nagram Settings → Experimental → Monolith Telemetry`.
+  - `.github/workflows/monolith-build.yml` defaults to `xyz.nextalone.nagram` (`stage1`), reads optional API credentials from GitHub Actions Secrets (`NAGRAM_API_ID`/`NAGRAM_API_HASH`, `SWIFTGRAM_API_ID`/`SWIFTGRAM_API_HASH`), masks `api_hash` in logs, and enables readable Bazel progress (`--curses=no --show_progress_rate_limit=30`).
 
 ## 2. Configured Tooling
 
@@ -30,10 +31,8 @@
 
 ## 3. Next Steps
 
-1. Sign local `out/Monolith_13.5.1_stage0_b3737_feather.ipa` with Feather (keep `Bundle ID = ph.telegra.Telegraph`, certificate with `aps-environment = production`, do not strip `PlugIns` or `App Groups`), install, and verify:
-   - cold launch stability (no black screens),
-   - login + background APNs push notifications.
-   - *(Fallback if APNs requires another Bundle ID on the signer's certificate: rebuild via `workflow_dispatch` with `bundle_id = app.swiftgram.ios` or `xyz.nextalone.nagram`.)*
-2. Add `--curses=no --show_progress_rate_limit=30` to `local.bazelrc` in `.github/workflows/monolith-build.yml` for readable progress logs in subsequent cached builds.
-3. Move to **Stage 1 (`Monolith/Telemetry`)** — native App + `NSE` logger, crash handler, and optional RFC 1918 bridge integration.
-4. Proceed to **Stage 2** (per-account push mute, offline mode + native ChatList header button, anti-spoiler, auto-mute) and **Stage 3** (message purge, session import/export, native Monolith branding).
+1. Wait for the cached Stage 1 CI build (`xyz.nextalone.nagram`, `stage1`) on `xcode-27` to complete.
+2. Download and locally patch via `.\tools\ci_build.ps1 -RunId <id> -Download`.
+3. Sign with Feather (keep `Bundle ID = xyz.nextalone.nagram`, certificate with `aps-environment = production`, keep `PlugIns` and `App Groups`), install alongside official Telegram, enable `Monolith LAN Telemetry` in `Nagram Settings → Experimental`, and check `[BOOT]`, `[PUSH]`, and `[NSE]` logs on `debug_bridge.py`.
+4. If `xyz.nextalone.nagram` still does not receive APNs pushes under the Feather certificate, rebuild via `workflow_dispatch` with `bundle_id = app.swiftgram.ios` (`release_label = stage1-sg`).
+5. Proceed to **Stage 2** (per-account push mute, offline mode + native ChatList header button, anti-spoiler, auto-mute) and **Stage 3** (message purge, session import/export, native Monolith branding).

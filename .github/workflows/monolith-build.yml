@@ -6,15 +6,15 @@ on:
       bundle_id:
         description: "Bundle ID (must match provisioning/APNs target; do not change in signer)"
         type: choice
-        default: "ph.telegra.Telegraph"
+        default: "xyz.nextalone.nagram"
         options:
-          - "ph.telegra.Telegraph"
-          - "app.swiftgram.ios"
           - "xyz.nextalone.nagram"
+          - "app.swiftgram.ios"
+          - "ph.telegra.Telegraph"
       release_label:
-        description: "Artifact label (e.g. stage0, v0.1.0)"
+        description: "Artifact label (e.g. stage1, v0.1.0)"
         type: string
-        default: "stage0"
+        default: "stage1"
   push:
     branches:
       - main
@@ -93,24 +93,48 @@ jobs:
           build --cxxopt=-Wno-error
           build --objccopt=-Wno-error
           build --@build_bazel_rules_swift//swift:copt=-no-warnings-as-errors
+          build --curses=no
+          build --show_progress_rate_limit=30
           RC
           cat local.bazelrc
 
       - name: Prepare Monolith build configuration & codesigning profiles
         env:
-          INPUT_BUNDLE_ID: ${{ inputs.bundle_id || 'ph.telegra.Telegraph' }}
-          INPUT_LABEL: ${{ inputs.release_label || 'stage0' }}
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id || 'xyz.nextalone.nagram' }}
+          INPUT_LABEL: ${{ inputs.release_label || 'stage1' }}
+          NAGRAM_API_ID: ${{ secrets.NAGRAM_API_ID }}
+          NAGRAM_API_HASH: ${{ secrets.NAGRAM_API_HASH }}
+          SWIFTGRAM_API_ID: ${{ secrets.SWIFTGRAM_API_ID }}
+          SWIFTGRAM_API_HASH: ${{ secrets.SWIFTGRAM_API_HASH }}
         run: |
           set -euo pipefail
           mkdir -p build-input
           python3 - <<'PY'
           import json, os
           cfg = json.load(open("build-system/appstore-configuration.json"))
-          cfg["bundle_id"] = os.environ["INPUT_BUNDLE_ID"]
+          bundle_id = os.environ["INPUT_BUNDLE_ID"]
+          cfg["bundle_id"] = bundle_id
+          # Keep team_id matching fake-codesigning profiles (C67CF9S4VU); signer rewrites team_id on install.
+          if bundle_id == "xyz.nextalone.nagram":
+              n_id = os.environ.get("NAGRAM_API_ID", "").strip()
+              n_hash = os.environ.get("NAGRAM_API_HASH", "").strip()
+              if n_id and n_hash:
+                  cfg["api_id"] = n_id
+                  cfg["api_hash"] = n_hash
+                  cfg["appstore_id"] = "6781000861"
+          elif bundle_id == "app.swiftgram.ios":
+              s_id = os.environ.get("SWIFTGRAM_API_ID", "").strip()
+              s_hash = os.environ.get("SWIFTGRAM_API_HASH", "").strip()
+              if s_id and s_hash:
+                  cfg["api_id"] = s_id
+                  cfg["api_hash"] = s_hash
+                  cfg["appstore_id"] = "6471879502"
           with open("build-input/monolith-configuration.json", "w") as f:
               json.dump(cfg, f, indent=2)
+          printable = dict(cfg)
+          printable["api_hash"] = "<MASKED>"
           print("monolith-configuration.json:")
-          print(json.dumps(cfg, indent=2))
+          print(json.dumps(printable, indent=2))
           PY
 
           OFFSET="$(tr -d '[:space:]' < build_number_offset)"

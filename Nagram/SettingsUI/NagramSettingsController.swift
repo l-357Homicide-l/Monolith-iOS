@@ -7,6 +7,7 @@ import LegacyMediaPickerUI
 import NagramSensitiveMedia
 import NagramSessionBackupUI
 import NagramSettings
+import MonolithTelemetry // MARK: MONOLITH
 import NagramSettingsSignal
 import NagramStrings
 import PresentationDataUtils
@@ -691,6 +692,19 @@ private func nagramGroups(
             .toggle(titleKey: "Nagram.MediaMetadata", get: { NagramSettings.shared.mediaMetadataEnabled }, set: { NagramSettings.shared.mediaMetadataEnabled = $0 }),
             .toggle(titleKey: "Nagram.FixLinkPreviews", get: { NagramSettings.shared.fixLinkPreviews }, set: { NagramSettings.shared.fixLinkPreviews = $0 }),
             .toggle(titleKey: "Nagram.RegisterTelegramLinks", get: { NagramSettings.shared.registerTelegramLinks }, set: { NagramSettings.shared.registerTelegramLinks = $0 }),
+        ]),
+        // MARK: MONOLITH
+        NagramGroup(tab: .experimental, headerKey: "Monolith Telemetry", footerKeys: ["Streams local diagnostic logs (App + NSE + Push) to an RFC 1918 LAN bridge (e.g. 192.168.x.x:8765). Disabled by default."], rows: [
+            .toggle(titleKey: "Monolith LAN Telemetry", get: { MonolithTelemetry.shared.isEnabled }, set: {
+                MonolithTelemetry.shared.isEnabled = $0
+                if $0 {
+                    MonolithTelemetry.shared.log(tag: "TELEMETRY", "enabled via Settings")
+                    MonolithTelemetry.shared.flushPendingNSELogs()
+                }
+            }),
+            .input(titleKey: "LAN Bridge Host", placeholderKey: "192.168.x.x:8765", get: { MonolithTelemetry.shared.bridgeHost }, set: {
+                MonolithTelemetry.shared.bridgeHost = $0
+            }, isSecret: false, isVisible: { MonolithTelemetry.shared.isEnabled }),
         ]),
     ].filter { group in
         // 没有 iCloud KVS entitlement 的构建里同步不可用，不显示该分组。

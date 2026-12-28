@@ -2,6 +2,7 @@ import UIKit
 // MARK: NAGRAM — isolated offline screenshot mode.
 import NagramDemo
 import NagramSettings
+import MonolithTelemetry // MARK: MONOLITH
 import SwiftSignalKit
 import Display
 import TelegramCore
@@ -642,6 +643,9 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         NagramSettings.setICloudSyncAvailable(buildConfig.isICloudEnabled)
         NagramShareFolderPreference.mirrorAppPreference() // MARK: NAGRAM — Migrate the pre-existing setting on launch.
         self.buildConfig = buildConfig
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.configure(processName: "App")
+        MonolithTelemetry.shared.logBootEnvironment(bundleId: baseAppBundleId, apiId: buildConfig.apiId, isAppStoreBuild: buildConfig.isAppStoreBuild)
         let signatureDict = BuildConfigExtra.signatureDict()
         
         let apiId: Int32 = buildConfig.apiId
@@ -2368,6 +2372,8 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
         self.isActiveValue = true
         self.isActivePromise.set(true)
         self.chatReadHold.didBecomeActive()
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.flushPendingNSELogs()
 
         self.resetBadge()
         
@@ -2398,14 +2404,21 @@ private func extractAccountManagerState(records: AccountRecordsView<TelegramAcco
     
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         Logger.shared.log("App \(self.episodeId)", "register for notifications: didRegisterForRemoteNotificationsWithDeviceToken (deviceToken: \(hexString(deviceToken)))")
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.log(tag: "PUSH", "didRegister tokenLen=\(deviceToken.count) prefix=\(hexString(deviceToken.prefix(4)))")
         self.notificationTokenPromise.set(.single(deviceToken))
     }
     
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         Logger.shared.log("App \(self.episodeId)", "register for notifications: didFailToRegisterForRemoteNotificationsWithError (error: \(error))")
+        // MARK: MONOLITH
+        MonolithTelemetry.shared.log(tag: "PUSH", "didFailToRegister error=\(error.localizedDescription)")
     }
     
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable : Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
+        // MARK: MONOLITH
+        let sortedKeys = userInfo.keys.map { String(describing: $0) }.sorted().joined(separator: ",")
+        MonolithTelemetry.shared.log(tag: "PUSH", "didReceiveRemoteNotification keys=\(sortedKeys)")
         let _ = (self.sharedContextPromise.get()
         |> take(1)
         |> deliverOnMainQueue).start(next: { sharedApplicationContext in

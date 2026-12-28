@@ -1,6 +1,7 @@
 import Foundation
 import SwiftSignalKit
 import Postbox
+import MonolithTelemetry // MARK: MONOLITH
 internal import TelegramApi
 
 
@@ -17,6 +18,8 @@ func _internal_unregisterNotificationToken(account: Account, token: Data, type: 
         case .voip:
             mappedType = 9
     }
+    // MARK: MONOLITH
+    MonolithTelemetry.shared.log(tag: "PUSH", "unregisterDevice send acct=\(account.peerId.id._internalGetInt64Value()) type=\(mappedType) others=\(otherAccountUserIds.count)")
     return account.network.request(Api.functions.account.unregisterDevice(tokenType: mappedType, token: hexString(token), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
     |> retryRequest
     |> ignoreValues
@@ -41,11 +44,18 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
         if excludeMutedChats {
             flags |= 1 << 0
         }
+        // MARK: MONOLITH
+        let accountUserId = account.peerId.id._internalGetInt64Value()
+        MonolithTelemetry.shared.log(tag: "PUSH", "registerDevice send acct=\(accountUserId) type=\(mappedType) sandbox=\(sandbox) tokenLen=\(token.count) others=\(otherAccountUserIds.count) excludeMuted=\(excludeMutedChats)")
         return account.network.request(Api.functions.account.registerDevice(flags: flags, tokenType: mappedType, token: hexString(token), appSandbox: sandbox ? .boolTrue : .boolFalse, secret: Buffer(data: keyData), otherUids: otherAccountUserIds.map({ $0._internalGetInt64Value() })))
         |> map { _ -> Bool in
+            // MARK: MONOLITH
+            MonolithTelemetry.shared.log(tag: "PUSH", "registerDevice OK acct=\(accountUserId) type=\(mappedType)")
             return true
         }
         |> `catch` { error -> Signal<Bool, NoError> in
+            // MARK: MONOLITH
+            MonolithTelemetry.shared.log(tag: "PUSH", "registerDevice ERR acct=\(accountUserId) type=\(mappedType) code=\(error.errorCode) desc=\(error.errorDescription)")
             if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
                 return .single(false)
             } else {

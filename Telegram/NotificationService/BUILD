@@ -10,6 +10,7 @@ swift_library(
     ]),
     deps = [
         "//Nagram/Settings:NagramSettings", # MARK: NAGRAM — 后台通知复用消息屏蔽规则。
+        "//Monolith/Telemetry:MonolithTelemetry", # MARK: MONOLITH
         "//submodules/Postbox:Postbox",
         "//submodules/TelegramCore:TelegramCore",
         "//submodules/BuildConfig:BuildConfig",
