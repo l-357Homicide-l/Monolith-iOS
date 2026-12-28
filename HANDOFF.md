@@ -2,12 +2,15 @@
 
 > Concise snapshot for resuming work cleanly in a new session.
 
-## 1. Current State (2026-12-28 09:10)
+## 1. Current State (2026-12-28 14:22)
 
 - **Repository:** `https://github.com/l-357Homicide-l/Monolith-iOS` (**Public**, `main`).
 - **Upstream:** `https://github.com/NextAlone/Nagram-iOS.git` (`Telegram 13.5.1`, Xcode `27.2`, Bazel `9.2.0`).
-- **Active Stage:** **Stage 0 — Clean unsigned IPA build on `xcode-27` + Feather APNs push verification.**
-- **Previous private-repo CI finding:** Bazel `release_arm64` already proved it compiles cleanly end-to-end on `xcode-27` (including fake profile resigning with `ExpirationDate = 2029-12-31T23:59:59Z`, `ICUImportCheck`, and `JSCImportCheck`), but the private-repo Actions minutes quota was exhausted. Repository was sanitized (no local paths, no IPs, no device/account IDs, sideload `.dylib`s moved to `.gitignore` + local post-processing) and converted to **Public** for unlimited standard `xcode-27` builds.
+- **Active Stage:** **Stage 0 — IPA built & locally patched; awaiting on-device Feather signing + APNs verification.**
+- **Stage 0 Build (`52259227048`, `success` in `2h 30m 31s`):**
+  - Bazel disk cache saved (`8.9G`, key `bazel-disk-macOS-ARM64-27B52-d556b2c03d8efc00cf0c5aacf5f5553482bd5d37330d55a28652031092902277-52259227048`).
+  - Unsigned artifact: `Monolith_13.5.1_stage0_b3737_unsigned.ipa` (`139,595,808` bytes, SHA-256 `662eec0cd64df909413383671b103362f8dca9bf54135fe9999b719566b5474d`, `CFBundleIdentifier = ph.telegra.Telegraph`, `CFBundleDisplayName = Nagram`, `13.5.1` build `3737`, 6 `.appex`).
+  - Locally patched output (gitignored `out/`): `Monolith_13.5.1_stage0_b3737_feather.ipa` (`139,623,915` bytes, SHA-256 `7fce21bdfe418943b76fba8feb4492ff0746cd0ae9380f2129dc4526566d3618`, `AUDIT PASS`, `zipfile -t` OK).
 
 ## 2. Configured Tooling
 
@@ -27,11 +30,10 @@
 
 ## 3. Next Steps
 
-1. Wait for the clean Stage 0 CI build on `xcode-27` to finish and persist `~/telegram-bazel-cache`.
-2. Download and locally patch via `.\tools\ci_build.ps1 -RunId <id> -Download`.
-3. Sign with Feather (keep `Bundle ID = ph.telegra.Telegraph`, certificate with `aps-environment = production`, do not strip `PlugIns` or `App Groups`), install, and verify:
-   - cold launch stability,
+1. Sign local `out/Monolith_13.5.1_stage0_b3737_feather.ipa` with Feather (keep `Bundle ID = ph.telegra.Telegraph`, certificate with `aps-environment = production`, do not strip `PlugIns` or `App Groups`), install, and verify:
+   - cold launch stability (no black screens),
    - login + background APNs push notifications.
    - *(Fallback if APNs requires another Bundle ID on the signer's certificate: rebuild via `workflow_dispatch` with `bundle_id = app.swiftgram.ios` or `xyz.nextalone.nagram`.)*
-4. Move to **Stage 1 (`Monolith/Telemetry`)** — native App + `NSE` logger, crash handler, and optional RFC 1918 bridge integration.
-5. Proceed to **Stage 2** (per-account push mute, offline mode + native ChatList header button, anti-spoiler, auto-mute) and **Stage 3** (message purge, session import/export, native Monolith branding).
+2. Add `--curses=no --show_progress_rate_limit=30` to `local.bazelrc` in `.github/workflows/monolith-build.yml` for readable progress logs in subsequent cached builds.
+3. Move to **Stage 1 (`Monolith/Telemetry`)** — native App + `NSE` logger, crash handler, and optional RFC 1918 bridge integration.
+4. Proceed to **Stage 2** (per-account push mute, offline mode + native ChatList header button, anti-spoiler, auto-mute) and **Stage 3** (message purge, session import/export, native Monolith branding).
