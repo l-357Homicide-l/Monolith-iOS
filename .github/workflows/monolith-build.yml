@@ -1,0 +1,255 @@
+name: Monolith iOS Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle ID (must match provisioning/APNs target; do not change in signer)"
+        type: choice
+        default: "ph.telegra.Telegraph"
+        options:
+          - "ph.telegra.Telegraph"
+          - "app.swiftgram.ios"
+          - "xyz.nextalone.nagram"
+      release_label:
+        description: "Artifact label (e.g. stage0, v0.1.0)"
+        type: string
+        default: "stage0"
+  push:
+    branches:
+      - main
+    paths:
+      - "Monolith/**"
+      - "Nagram/**"
+      - "Telegram/**"
+      - "submodules/**"
+      - "tools/patch_ipa_sideload.py"
+      - ".github/workflows/monolith-build.yml"
+      - "!**.md"
+      - "!docs/**"
+
+concurrency:
+  group: monolith-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build Monolith IPA (arm64 + 6 appex)
+    runs-on: xcode-27
+    timeout-minutes: 240
+    env:
+      LANG: en_US.UTF-8
+      LC_ALL: en_US.UTF-8
+
+    steps:
+      - name: Checkout repository with submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Select Xcode toolchain from versions.json
+        id: xcode
+        run: |
+          set -euo pipefail
+          XCODE_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          XCODE_PATH="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          if [ ! -d "$XCODE_PATH" ]; then
+            echo "::warning::Exact path $XCODE_PATH not found, falling back to active Xcode"
+            xcodebuild -version
+            ls -d /Applications/Xcode*.app || true
+          else
+            sudo xcode-select -s "$XCODE_PATH"
+          fi
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          XCODE_BUILD="$(xcodebuild -version | awk '/^Build version / {print $3}')"
+          APP_VERSION="$(python3 -c 'import json; print(json.load(open("versions.json"))["app"])')"
+          echo "build=${XCODE_BUILD}" >> "$GITHUB_OUTPUT"
+          echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Install Metal toolchain
+        run: |
+          set -euo pipefail
+          xcodebuild -downloadComponent MetalToolchain
+          xcrun --find metal
+
+      - name: Restore Bazel disk cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-disk-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('versions.json', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            bazel-disk-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('versions.json', 'MODULE.bazel.lock') }}-
+            bazel-disk-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-
+
+      - name: Write local.bazelrc (Xcode 27 / clang 21 compatibility)
+        run: |
+          set -euo pipefail
+          cat > local.bazelrc <<'RC'
+          build --features=no_include_scanning
+          build --host_features=no_include_scanning
+          build --copt=-Wno-error
+          build --cxxopt=-Wno-error
+          build --objccopt=-Wno-error
+          build --@build_bazel_rules_swift//swift:copt=-no-warnings-as-errors
+          RC
+          cat local.bazelrc
+
+      - name: Prepare Monolith build configuration & codesigning profiles
+        env:
+          INPUT_BUNDLE_ID: ${{ inputs.bundle_id || 'ph.telegra.Telegraph' }}
+          INPUT_LABEL: ${{ inputs.release_label || 'stage0' }}
+        run: |
+          set -euo pipefail
+          mkdir -p build-input
+          python3 - <<'PY'
+          import json, os
+          cfg = json.load(open("build-system/appstore-configuration.json"))
+          cfg["bundle_id"] = os.environ["INPUT_BUNDLE_ID"]
+          with open("build-input/monolith-configuration.json", "w") as f:
+              json.dump(cfg, f, indent=2)
+          print("monolith-configuration.json:")
+          print(json.dumps(cfg, indent=2))
+          PY
+
+          OFFSET="$(tr -d '[:space:]' < build_number_offset)"
+          BUILD_NUMBER="$((OFFSET + GITHUB_RUN_NUMBER))"
+          echo "BUILD_NUMBER=${BUILD_NUMBER}" >> "$GITHUB_ENV"
+          echo "BUNDLE_ID=${INPUT_BUNDLE_ID}" >> "$GITHUB_ENV"
+          echo "RELEASE_LABEL=${INPUT_LABEL}" >> "$GITHUB_ENV"
+          echo "APP_VERSION=${{ steps.xcode.outputs.app_version }}" >> "$GITHUB_ENV"
+
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
+
+          rm -rf build-input/codesigning-monolith
+          cp -R build-system/fake-codesigning build-input/codesigning-monolith
+
+          # Always resign fake profiles with a future ExpirationDate (upstream fake profiles expire)
+          # and rewrite bundle_id when overridden.
+          echo "Resigning fake profiles (bundle_id=${INPUT_BUNDLE_ID}, ExpirationDate=2029-12-31T23:59:59Z)..."
+          python3 - <<'PY'
+          import datetime, glob, os, plistlib, re, subprocess, tempfile
+
+          bundle_id = os.environ["INPUT_BUNDLE_ID"]
+          profiles_dir = "build-input/codesigning-monolith/profiles"
+          keychain = "temp.keychain"
+
+          def resolve_cn():
+              ids = subprocess.check_output(
+                  ["security", "find-identity", "-p", "codesigning", keychain]
+              ).decode("utf-8", errors="replace")
+              m = re.search(r'"([^"]+)"', ids)
+              if m:
+                  return m.group(1)
+              p12 = "build-input/codesigning-monolith/certs/SelfSigned.p12"
+              cert_pem = subprocess.check_output(
+                  ["openssl", "pkcs12", "-in", p12, "-passin", "pass:", "-nokeys", "-legacy"],
+                  stderr=subprocess.DEVNULL,
+              )
+              subj = subprocess.check_output(
+                  ["openssl", "x509", "-noout", "-subject", "-nameopt", "oneline,-esc_msb"],
+                  input=cert_pem,
+              ).decode("utf-8").strip()
+              return subj.split("CN = ")[-1].split(",")[0].strip()
+
+          def replace_bundle_id(obj):
+              if isinstance(obj, str):
+                  return obj.replace("ph.telegra.Telegraph", bundle_id)
+              if isinstance(obj, list):
+                  return [replace_bundle_id(x) for x in obj]
+              if isinstance(obj, dict):
+                  return {k: replace_bundle_id(v) for k, v in obj.items()}
+              return obj
+
+          cn = resolve_cn()
+          print(f"Resigning fake profiles with CN={cn}")
+          new_expiry = datetime.datetime(2029, 12, 31, 23, 59, 59)
+
+          for path in sorted(glob.glob(os.path.join(profiles_dir, "*.mobileprovision"))):
+              raw_xml = subprocess.check_output(["security", "cms", "-D", "-i", path])
+              pl = plistlib.loads(raw_xml)
+              pl["ExpirationDate"] = new_expiry
+              pl.pop("DER-Encoded-Profile", None)
+              if bundle_id != "ph.telegra.Telegraph":
+                  pl = replace_bundle_id(pl)
+              with tempfile.NamedTemporaryFile("wb", suffix=".plist", delete=False) as tf:
+                  plistlib.dump(pl, tf, fmt=plistlib.FMT_XML)
+                  plist_path = tf.name
+              try:
+                  subprocess.check_call(
+                      ["security", "cms", "-S", "-k", keychain, "-N", cn, "-i", plist_path, "-o", path]
+                  )
+                  app_id = pl.get("Entitlements", {}).get("application-identifier", "?")
+                  exp = pl.get("ExpirationDate")
+                  print(f"  OK {os.path.basename(path)} -> {app_id} (exp={exp})")
+              finally:
+                  os.unlink(plist_path)
+          PY
+
+      - name: Build Telegram/Telegram (release_arm64) with Bazel
+        run: |
+          set -euo pipefail
+          python3 -u build-system/Make/Make.py \
+            --cacheDir="$HOME/telegram-bazel-cache" \
+            build \
+            --configurationPath="build-input/monolith-configuration.json" \
+            --codesigningInformationPath="build-input/codesigning-monolith" \
+            --configuration=release_arm64 \
+            --buildNumber="$BUILD_NUMBER" \
+            --outputBuildArtifactsPath="build/raw_artifacts"
+
+      - name: Show Bazel disk cache size
+        if: always()
+        run: |
+          du -sh ~/telegram-bazel-cache || true
+          ls -lh build/raw_artifacts/ || true
+
+      - name: Save Bazel disk cache
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/telegram-bazel-cache
+          key: bazel-disk-${{ runner.os }}-${{ runner.arch }}-${{ steps.xcode.outputs.build }}-${{ hashFiles('versions.json', 'MODULE.bazel.lock') }}-${{ github.run_id }}
+
+      - name: Audit & package unsigned IPA
+        run: |
+          set -euo pipefail
+          RAW_IPA=""
+          if [ -f "build/raw_artifacts/Telegram.ipa" ]; then
+            RAW_IPA="build/raw_artifacts/Telegram.ipa"
+          elif [ -f "bazel-bin/Telegram/Telegram.ipa" ]; then
+            RAW_IPA="bazel-bin/Telegram/Telegram.ipa"
+          else
+            RAW_IPA="$(find bazel-out -name Telegram.ipa -print -quit || true)"
+          fi
+          if [ -z "$RAW_IPA" ] || [ ! -f "$RAW_IPA" ]; then
+            echo "ERROR: Built Telegram.ipa not found!"
+            ls -la build/raw_artifacts/ || true
+            ls -la bazel-bin/Telegram/ || true
+            exit 1
+          fi
+          echo "Found raw IPA: $RAW_IPA"
+          ls -lh "$RAW_IPA"
+
+          mkdir -p build/artifacts
+          OUT_IPA="build/artifacts/Monolith_${APP_VERSION}_${RELEASE_LABEL}_b${BUILD_NUMBER}_unsigned.ipa"
+
+          python3 -m venv "$RUNNER_TEMP/patch-venv"
+          "$RUNNER_TEMP/patch-venv/bin/pip" install --quiet --upgrade pip lief
+
+          "$RUNNER_TEMP/patch-venv/bin/python" tools/patch_ipa_sideload.py \
+            --input "$RAW_IPA" \
+            --output "$OUT_IPA" \
+            --no-inject
+
+          ls -lh build/artifacts/
+
+      - name: Upload unsigned Monolith IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Monolith_${{ env.APP_VERSION }}_${{ env.RELEASE_LABEL }}_b${{ env.BUILD_NUMBER }}_unsigned
+          path: build/artifacts/*.ipa
+          retention-days: 14
+          if-no-files-found: error
