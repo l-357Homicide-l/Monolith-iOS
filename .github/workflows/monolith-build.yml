@@ -15,6 +15,13 @@ on:
         description: "Artifact label (e.g. stage1, v0.1.0)"
         type: string
         default: "stage1"
+      runner:
+        description: "GitHub-hosted macOS runner label"
+        type: choice
+        default: "xcode-27"
+        options:
+          - "xcode-27"
+          - "macos-26"
   push:
     branches:
       - main
@@ -35,7 +42,7 @@ concurrency:
 jobs:
   build-ipa:
     name: Build Monolith IPA (arm64 + 6 appex)
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 240
     env:
       LANG: en_US.UTF-8
@@ -114,6 +121,7 @@ jobs:
           cfg = json.load(open("build-system/appstore-configuration.json"))
           bundle_id = os.environ["INPUT_BUNDLE_ID"]
           cfg["bundle_id"] = bundle_id
+          api_src = "default_8"
           # Keep team_id matching fake-codesigning profiles (C67CF9S4VU); signer rewrites team_id on install.
           if bundle_id == "xyz.nextalone.nagram":
               n_id = os.environ.get("NAGRAM_API_ID", "").strip()
@@ -122,6 +130,7 @@ jobs:
                   cfg["api_id"] = n_id
                   cfg["api_hash"] = n_hash
                   cfg["appstore_id"] = "6781000861"
+                  api_src = "secret_nagram"
           elif bundle_id == "app.swiftgram.ios":
               s_id = os.environ.get("SWIFTGRAM_API_ID", "").strip()
               s_hash = os.environ.get("SWIFTGRAM_API_HASH", "").strip()
@@ -129,11 +138,12 @@ jobs:
                   cfg["api_id"] = s_id
                   cfg["api_hash"] = s_hash
                   cfg["appstore_id"] = "6471879502"
+                  api_src = "secret_swiftgram"
           with open("build-input/monolith-configuration.json", "w") as f:
               json.dump(cfg, f, indent=2)
           printable = dict(cfg)
           printable["api_hash"] = "<MASKED>"
-          print("monolith-configuration.json:")
+          print(f"monolith-configuration.json (api_src={api_src}):")
           print(json.dumps(printable, indent=2))
           PY
 
@@ -216,6 +226,7 @@ jobs:
           set -euo pipefail
           python3 -u build-system/Make/Make.py \
             --cacheDir="$HOME/telegram-bazel-cache" \
+            --overrideXcodeVersion \
             build \
             --configurationPath="build-input/monolith-configuration.json" \
             --codesigningInformationPath="build-input/codesigning-monolith" \
