@@ -60,15 +60,43 @@ public final class MonolithTelemetry {
         self.timeFormatter = formatter
     }
 
+    private func loadConfigOverrides() -> (enabled: Bool?, host: String?) {
+        guard let dir = self.telemetryDirectoryURL() else {
+            return (nil, nil)
+        }
+        let cfgURL = dir.appendingPathComponent("config.json")
+        guard let data = try? Data(contentsOf: cfgURL),
+              let obj = (try? JSONSerialization.jsonObject(with: data, options: [])) as? [String: Any] else {
+            return (nil, nil)
+        }
+        return (obj["enabled"] as? Bool, obj["bridgeHost"] as? String)
+    }
+
+    private func saveConfigOverrides(enabled: Bool, host: String) {
+        guard let dir = self.telemetryDirectoryURL() else {
+            return
+        }
+        let cfgURL = dir.appendingPathComponent("config.json")
+        let obj: [String: Any] = ["enabled": enabled, "bridgeHost": host]
+        if let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]) {
+            try? data.write(to: cfgURL, options: .atomic)
+        }
+    }
+
     public var isEnabled: Bool {
         get {
             self.defaultsLock.lock()
             defer { self.defaultsLock.unlock() }
+            if let fileVal = self.loadConfigOverrides().enabled {
+                return fileVal
+            }
             return self.defaults.bool(forKey: Self.enabledKey)
         }
         set {
             self.defaultsLock.lock()
             self.defaults.set(newValue, forKey: Self.enabledKey)
+            let currentHost = self.loadConfigOverrides().host ?? self.defaults.string(forKey: Self.bridgeHostKey) ?? ""
+            self.saveConfigOverrides(enabled: newValue, host: currentHost)
             self.defaultsLock.unlock()
         }
     }
@@ -77,12 +105,17 @@ public final class MonolithTelemetry {
         get {
             self.defaultsLock.lock()
             defer { self.defaultsLock.unlock() }
+            if let fileHost = self.loadConfigOverrides().host {
+                return fileHost
+            }
             return self.defaults.string(forKey: Self.bridgeHostKey) ?? ""
         }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             self.defaultsLock.lock()
             self.defaults.set(trimmed, forKey: Self.bridgeHostKey)
+            let currentEnabled = self.loadConfigOverrides().enabled ?? self.defaults.bool(forKey: Self.enabledKey)
+            self.saveConfigOverrides(enabled: currentEnabled, host: trimmed)
             self.defaultsLock.unlock()
         }
     }
@@ -354,7 +387,7 @@ public final class MonolithTelemetry {
         let startMarker = Data("<?xml".utf8)
         let endMarker = Data("</plist>".utf8)
         guard let startRange = data.range(of: startMarker),
-              let endRange = data.range(of: endMarker, range: startRange.lowerBound..<data.endIndex) else {
+              let endRange = data.range(of: endMarker, in: startRange.lowerBound..<data.endIndex) else {
             return nil
         }
         return data.subdata(in: startRange.lowerBound..<endRange.upperBound)

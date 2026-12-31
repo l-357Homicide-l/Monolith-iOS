@@ -27,7 +27,8 @@ Open-source **source-build** Telegram client based on `NextAlone/Nagram-iOS` (`T
 ## 3. Build Environment & CI
 
 - **CI:** GitHub Actions `.github/workflows/monolith-build.yml` (`xcode-27` Apple Silicon, split `actions/cache/restore@v4` + `actions/cache/save@v4` for `~/telegram-bazel-cache`).
-- **Local helper (Windows PowerShell):** `.\tools\ci_build.ps1 [-BundleId ph.telegra.Telegraph] [-Label stage0] [-RunId <id>] [-Watch] [-Download] [-NoInject]`.
+- **Local helper (Windows PowerShell):** `.\tools\ci_build.ps1 [-BundleId xyz.nextalone.nagram] [-Label stage1] [-RunId <id>] [-Watch] [-Download] [-NoInject]`.
+- **Local helper (macOS/Linux bash):** `./tools/ci_build.sh [--bundle-id xyz.nextalone.nagram] [--label stage1] [--run-id <id>] [--watch] [--download] [--no-inject]`.
 - **Remotes:** `origin` → `l-357Homicide-l/Monolith-iOS` (public), `upstream` → `NextAlone/Nagram-iOS`.
 
 ---

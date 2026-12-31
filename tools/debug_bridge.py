@@ -390,14 +390,32 @@ class DebugBridgeHandler(BaseHTTPRequestHandler):
 
         if path == "/log":
             try:
-                payload = self._read_json()
-            except Exception as exc:
-                self._send_json(400, {"ok": False, "error": str(exc)})
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            if length <= 0 or length > 2 * 1024 * 1024:
+                self._send_json(400, {"ok": False, "error": "invalid content length"})
                 return
+            raw_text = self.rfile.read(length).decode("utf-8", errors="replace")
+            content_type = (self.headers.get("Content-Type") or "").lower()
 
             now = datetime.now().strftime("%H:%M:%S")
             with _LOCK:
                 _STATE["last_event_ts"] = now
+
+            if "text/plain" in content_type or not raw_text.lstrip().startswith(("{", "[")):
+                for line in raw_text.splitlines():
+                    line = line.strip()
+                    if line:
+                        _append_log(line)
+                self._send_json(200, {"ok": True})
+                return
+
+            try:
+                payload = json.loads(raw_text)
+            except Exception as exc:
+                self._send_json(400, {"ok": False, "error": str(exc)})
+                return
 
             if isinstance(payload, dict):
                 _append_log(_format_event(payload))

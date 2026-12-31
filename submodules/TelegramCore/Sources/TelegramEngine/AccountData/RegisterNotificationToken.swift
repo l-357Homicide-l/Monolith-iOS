@@ -55,7 +55,7 @@ func _internal_registerNotificationToken(account: Account, token: Data, type: No
         }
         |> `catch` { error -> Signal<Bool, NoError> in
             // MARK: MONOLITH
-            MonolithTelemetry.shared.log(tag: "PUSH", "registerDevice ERR acct=\(accountUserId) type=\(mappedType) code=\(error.errorCode) desc=\(error.errorDescription)")
+            MonolithTelemetry.shared.log(tag: "PUSH", "registerDevice ERR acct=\(accountUserId) type=\(mappedType) code=\(error.errorCode) desc=\(error.errorDescription ?? "nil")")
             if error.errorDescription == "TOKEN_WAS_INVALIDATED" {
                 return .single(false)
             } else {
